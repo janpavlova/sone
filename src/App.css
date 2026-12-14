@@ -134,6 +134,15 @@ svg[stroke-width="3"] {
   touch-action: none;
 }
 
+/* Time labels + scrubber row. The elapsed time changes every second; without
+   size containment, WebKitGTK in software rendering was measured repainting
+   unrelated regions on each change (the open Now Playing drawer's cover
+   column) on the main thread. Fixed height = the 17px scrubber. */
+.progress-row {
+  height: 17px;
+  contain: size layout;
+}
+
 /* Floating button fade-in */
 @keyframes fadeIn {
   from {
@@ -192,7 +201,12 @@ svg[stroke-width="3"] {
   }
 }
 
-/* GPU-accelerated "playing" bars animation */
+/* "Playing" bars. steps() lets WebKit wake the animation only at each step
+   (5 per half cycle = every 100 ms, which the 0.2s/0.4s bar delays share)
+   instead of every display frame. Without accelerated compositing (e.g.
+   WebKitGTK with the DMA-BUF renderer disabled) each wake is a main-thread
+   repaint, so a smooth curve kept the web process main thread repainting for
+   as long as audio played. */
 @keyframes barBounce {
   0%,
   100% {
@@ -205,7 +219,7 @@ svg[stroke-width="3"] {
 
 .playing-bar {
   will-change: transform;
-  animation: barBounce 1s ease-in-out infinite;
+  animation: barBounce 1s steps(5) infinite;
 }
 
 /* Loved Tracks "Living Heart" banner — drifting heart-colored blobs.
@@ -418,9 +432,21 @@ svg[stroke-width="3"] {
   }
 }
 
-/* Toggled from main.tsx when the OS window loses focus. */
+/* Hold the blobs still while nobody can watch them move: the OS window is in the
+   background (lib/windowFocus.ts), the banner is scrolled away or under the Now
+   Playing drawer (LovedTracksBanner.tsx), or WebKitGTK paints without
+   compositing (lib/renderMode.ts). In that last mode no frame is cheap: each one
+   repaints the whole header area, the page gradient under it and the cover,
+   buttons and text over it in software, 100 ms or more at 2x scale, so even one
+   frame a second costs over 10% of a core. Paused, the banner keeps its colors
+   and layout. The playing bars also pause with the window. */
 .window-unfocused .loved-blob,
-.window-unfocused .loved-blob-inner {
+.window-unfocused .loved-blob-inner,
+.window-unfocused .playing-bar,
+.software-rendering .loved-blob,
+.software-rendering .loved-blob-inner,
+.loved-banner-paused .loved-blob,
+.loved-banner-paused .loved-blob-inner {
   animation-play-state: paused;
 }
 

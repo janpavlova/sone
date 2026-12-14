@@ -1078,15 +1078,31 @@ fn spawn_alsa_writer(
     let initial_format = initial_format.clone();
     let (tx, rx) = crossbeam_channel::bounded::<WriterCommand>(256);
 
-    // Open device eagerly to detect EBUSY immediately
-    let pcm = alsa::PCM::new(&device, alsa::Direction::Playback, false).map_err(|e| {
-        let msg = e.to_string();
-        if msg.contains("busy") || msg.contains("EBUSY") {
-            "device_busy".to_string()
-        } else {
-            format!("Failed to open ALSA device: {e}")
+    // Ask the sound server to hand the card over, so it tears its node down
+    // cleanly and rebuilds it once we're done instead of erroring out on EBUSY.
+    let reservation = crate::device_reserve::DeviceReservation::acquire(&device);
+
+    // Open device eagerly to detect EBUSY immediately. With a reservation held
+    // the server is already closing the card; give it a moment to finish.
+    let open_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let pcm = loop {
+        match alsa::PCM::new(&device, alsa::Direction::Playback, false) {
+            Ok(pcm) => break pcm,
+            Err(e) => {
+                let msg = e.to_string();
+                let busy = msg.contains("busy") || msg.contains("EBUSY");
+                if busy && reservation.is_some() && std::time::Instant::now() < open_deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    continue;
+                }
+                return Err(if busy {
+                    "device_busy".to_string()
+                } else {
+                    format!("Failed to open ALSA device: {e}")
+                });
+            }
         }
-    })?;
+    };
 
     let supported_gst_formats = probe_supported_gst_formats(&pcm);
     log::debug!("[alsa-writer] DAC supported GStreamer formats: {:?}", supported_gst_formats);
@@ -1143,6 +1159,7 @@ fn spawn_alsa_writer(
         .name("alsa-writer".into())
         .spawn(move || {
             let sp = signal_path_thread;
+            let _reservation = reservation; // released when the writer exits
             let mut pcm = pcm; // rebind as mutable for format-change reopen
             let mut current_fmt = initial_format;
             let period_duration = std::time::Duration::from_millis(50);

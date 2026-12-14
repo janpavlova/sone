@@ -2,6 +2,7 @@ mod audio;
 pub mod cache;
 mod commands;
 mod crypto;
+mod device_reserve;
 mod discord;
 mod discord_ipc;
 mod embedded_config;
@@ -19,6 +20,8 @@ mod pipeline_probe;
 mod theme_config;
 #[cfg(target_os = "linux")]
 mod tray;
+#[cfg(target_os = "linux")]
+mod webkit_features;
 mod tidal_api;
 mod tidal_report;
 pub mod mcp;
@@ -859,6 +862,16 @@ pub fn run() {
                                 );
                                 settings.set_enable_webgl(true);
                                 settings.set_enable_smooth_scrolling(true);
+                                // Run rendering updates at the display's own
+                                // rate. On by default, this picks the divisor
+                                // of the refresh rate closest to 60 fps (e.g.
+                                // 72 on a 144 Hz monitor), so scrolling and
+                                // animations never use a high-refresh display.
+                                webkit_features::set_feature_enabled(
+                                    &settings,
+                                    "PreferPageRenderingUpdatesNear60FPS",
+                                    false,
+                                );
                             }
                         })
                         .ok();
@@ -1111,6 +1124,7 @@ pub fn run() {
             commands::utility::open_log_folder,
             commands::utility::get_decorations,
             commands::utility::set_decorations,
+            commands::utility::is_software_rendering,
             commands::utility::get_volume_normalization,
             commands::utility::set_volume_normalization,
             commands::utility::update_tray_tooltip,

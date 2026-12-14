@@ -353,7 +353,12 @@ export default function PlaylistView({
             setTotalTracks(page.totalNumberOfItems);
           });
           offsetRef.current += newItems.length;
-          hasMoreRef.current = offsetRef.current < page.totalNumberOfItems;
+          // TIDAL leaves unavailable items out of a page, so the offset advances by
+          // less than the page size and can stop short of totalNumberOfItems for
+          // good. Stop on an empty page, or this loop spins forever.
+          hasMoreRef.current =
+            page.items.length > 0 &&
+            offsetRef.current < page.totalNumberOfItems;
 
           if (onPageFetched) {
             onPageFetched(newItems);
@@ -390,7 +395,8 @@ export default function PlaylistView({
       });
       setTotalTracks(page.totalNumberOfItems);
       offsetRef.current += page.items.length;
-      hasMoreRef.current = offsetRef.current < page.totalNumberOfItems;
+      hasMoreRef.current =
+        page.items.length > 0 && offsetRef.current < page.totalNumberOfItems;
     } catch (err) {
       console.error("Failed to load more playlist tracks:", err);
     } finally {

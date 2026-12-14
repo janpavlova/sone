@@ -1,22 +1,35 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod vblank_shim;
+
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        // WebKitGTK's DMA-BUF renderer is unreliable on the NVIDIA proprietary
-        // driver: GBM buffer allocation fails (blank/corrupt page rendering) and
-        // the GStreamer video path tears and stutters (WebKit Bugzilla #261874
-        // and #260654, tauri-apps/tauri#9394). This affects BOTH X11 and Wayland
-        // — the web process renders surfaceless, so the DMA-BUF renderer is used
-        // regardless of session type. Fall back to shared-memory rendering
-        // whenever an NVIDIA kernel module is loaded. Pre-set
-        // WEBKIT_DISABLE_DMABUF_RENDERER to override.
+        // WebKitGTK's hardware DMA-BUF path is unreliable on the NVIDIA
+        // proprietary driver: GBM buffer allocation fails on X11 (blank/corrupt
+        // page rendering, WebKit Bugzilla #261874) and GTK3 trips over the
+        // driver's Wayland explicit-sync support (Gdk "Error 71 (Protocol
+        // error)", WebKit Bugzilla #324551).
         //
-        // TODO: revisit when WebKitGTK resolves the NVIDIA DMA-BUF bug
-        // (upstream #262607 is WONTFIX as of 2026).
-        let already_overridden =
-            std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some();
+        // Do NOT fall back to WEBKIT_DISABLE_DMABUF_RENDERER=1: since WebKitGTK
+        // 2.44 that drops accelerated compositing entirely and paints the whole
+        // UI in software on the web process main thread (~25 fps at 4K, a full
+        // core busy while scrolling). Keep the DMA-BUF renderer and GPU
+        // rendering, but hand frames to the UI process through shared memory.
+        // That also keeps GTK3 painting the view with cairo: with a GL context
+        // on NVIDIA/Wayland, GTK3 presents at a fixed 60 fps regardless of the
+        // monitor's refresh rate, while the cairo path follows it (see also
+        // vblank_shim.rs, which lifts WebKit's own 60 Hz cap on NVIDIA).
+        //
+        // Pre-set either variable to override the selection.
+        let already_overridden = [
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
+            "WEBKIT_DMABUF_RENDERER_FORCE_SHM",
+        ]
+        .into_iter()
+        .any(|v| std::env::var_os(v).is_some());
 
         if !already_overridden {
             let nvidia_loaded = std::fs::read_to_string("/proc/modules")
@@ -33,11 +46,12 @@ fn main() {
             if nvidia_loaded {
                 eprintln!(
                     "[sone] NVIDIA detected; setting \
-                     WEBKIT_DISABLE_DMABUF_RENDERER=1 to avoid WebKitGTK GBM \
-                     allocation failure and video corruption. Pre-set the \
-                     variable to override."
+                     WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 to avoid WebKitGTK \
+                     DMA-BUF failures while keeping GPU rendering. Pre-set \
+                     WEBKIT_DISABLE_DMABUF_RENDERER or \
+                     WEBKIT_DMABUF_RENDERER_FORCE_SHM to override."
                 );
-                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+                std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
             }
         }
 
